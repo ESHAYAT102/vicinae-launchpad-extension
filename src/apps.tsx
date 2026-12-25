@@ -9,14 +9,16 @@ import {
 	showToast,
 	Toast,
 	type Application,
+	type ImageLike,
 } from "@vicinae/api";
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { useEffect, useState } from "react";
 import iconMap from "./icon-map.json";
 
 type AppEntry = Application & {
 	section: string;
-	iconSource: string | { fileIcon: string };
+	iconSource: ImageLike;
 };
 
 function sectionFor(name: string) {
@@ -24,30 +26,62 @@ function sectionFor(name: string) {
 	return /^[A-Z]$/.test(firstCharacter) ? firstCharacter : "#";
 }
 
+function withFallback(icon: string): ImageLike {
+	if (!icon.startsWith("icon://")) {
+		return { source: icon, fallback: Icon.AppWindow };
+	}
+	// Vicinae ignores the fallback property for icon:// URLs, so it has to be
+	// part of the URL.
+	const separator = icon.includes("?") ? "&" : "?";
+	return `${icon}${separator}fallback=icon://builtin/${Icon.AppWindow}`;
+}
+
 async function loadApplications(): Promise<AppEntry[]> {
 	const applications = await getApplications();
 	const entries = await Promise.all(
 		applications.map(async (application) => {
-			let iconName = application.icon || "";
 			let desktopIcon = "";
 			try {
 				const desktopEntry = await readFile(application.path, "utf8");
-				desktopIcon = desktopEntry.match(/^Icon=(.*)$/m)?.[1]?.trim() || "";
+				const mainGroup = desktopEntry.split(/^\s*\[/m).find((group) =>
+					group.startsWith("Desktop Entry]"),
+				);
+				desktopIcon = mainGroup?.match(/^[ \t]*Icon[ \t]*=(.*)$/m)?.[1]?.trim() || "";
 			} catch {
 				// Some applications do not expose a readable desktop entry.
 			}
-			if (!iconName) iconName = desktopIcon;
+
+			// Icon theme names have no extension, but some desktop files include one.
+			const isIconPath = desktopIcon.startsWith("/");
+			const themeName = isIconPath
+				? ""
+				: desktopIcon.replace(/\.(png|svg|xpm)$/i, "");
 
 			const packagedIcons = iconMap as Record<string, string>;
 			const packagedIcon =
-				packagedIcons[iconName.toLowerCase()] ||
-				packagedIcons[desktopIcon.toLowerCase()];
+				packagedIcons[(application.icon || "").toLowerCase()] ||
+				packagedIcons[themeName.toLowerCase()];
+			let iconSource: ImageLike = { fileIcon: application.path };
+			if (packagedIcon) {
+				iconSource = packagedIcon;
+			} else if (application.icon && (isIconPath || themeName === desktopIcon)) {
+				iconSource = withFallback(application.icon);
+			} else if (isIconPath) {
+				iconSource = {
+					// Vicinae drops URL objects nested in an image, so pass a string.
+					source: pathToFileURL(desktopIcon).href,
+					fallback: Icon.AppWindow,
+				};
+			} else if (themeName) {
+				iconSource = withFallback(
+					`icon://system/${encodeURIComponent(themeName)}`,
+				);
+			}
 
 			return {
 				...application,
 				section: sectionFor(application.name),
-				iconSource:
-					packagedIcon || application.icon || { fileIcon: application.path },
+				iconSource,
 			};
 		}),
 	);
