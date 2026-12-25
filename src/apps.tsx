@@ -26,6 +26,16 @@ function sectionFor(name: string) {
 	return /^[A-Z]$/.test(firstCharacter) ? firstCharacter : "#";
 }
 
+function withFallback(icon: string): ImageLike {
+	if (!icon.startsWith("icon://")) {
+		return { source: icon, fallback: Icon.AppWindow };
+	}
+	// Vicinae ignores the fallback property for icon:// URLs, so it has to be
+	// part of the URL.
+	const separator = icon.includes("?") ? "&" : "?";
+	return `${icon}${separator}fallback=icon://builtin/${Icon.AppWindow}`;
+}
+
 async function loadApplications(): Promise<AppEntry[]> {
 	const applications = await getApplications();
 	const entries = await Promise.all(
@@ -41,18 +51,30 @@ async function loadApplications(): Promise<AppEntry[]> {
 				// Some applications do not expose a readable desktop entry.
 			}
 
+			// Icon theme names have no extension, but some desktop files include one.
+			const isIconPath = desktopIcon.startsWith("/");
+			const themeName = isIconPath
+				? ""
+				: desktopIcon.replace(/\.(png|svg|xpm)$/i, "");
+
 			const packagedIcons = iconMap as Record<string, string>;
 			const packagedIcon =
 				packagedIcons[(application.icon || "").toLowerCase()] ||
-				packagedIcons[desktopIcon.toLowerCase()];
+				packagedIcons[themeName.toLowerCase()];
 			let iconSource: ImageLike = { fileIcon: application.path };
-			const suppliedIcon = packagedIcon || application.icon;
-			if (suppliedIcon) {
-				iconSource = suppliedIcon;
-			} else if (desktopIcon.startsWith("/")) {
-				iconSource = { source: pathToFileURL(desktopIcon), fallback: Icon.AppWindow };
-			} else if (desktopIcon && !/[:/]/.test(desktopIcon)) {
-				iconSource = { source: desktopIcon, fallback: Icon.AppWindow };
+			if (packagedIcon) {
+				iconSource = packagedIcon;
+			} else if (application.icon && (isIconPath || themeName === desktopIcon)) {
+				iconSource = withFallback(application.icon);
+			} else if (isIconPath) {
+				iconSource = {
+					source: pathToFileURL(desktopIcon),
+					fallback: Icon.AppWindow,
+				};
+			} else if (themeName) {
+				iconSource = withFallback(
+					`icon://system/${encodeURIComponent(themeName)}`,
+				);
 			}
 
 			return {
