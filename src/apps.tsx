@@ -9,14 +9,16 @@ import {
 	showToast,
 	Toast,
 	type Application,
+	type ImageLike,
 } from "@vicinae/api";
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { useEffect, useState } from "react";
 import iconMap from "./icon-map.json";
 
 type AppEntry = Application & {
 	section: string;
-	iconSource: string | { fileIcon: string };
+	iconSource: ImageLike;
 };
 
 function sectionFor(name: string) {
@@ -28,26 +30,35 @@ async function loadApplications(): Promise<AppEntry[]> {
 	const applications = await getApplications();
 	const entries = await Promise.all(
 		applications.map(async (application) => {
-			let iconName = application.icon || "";
 			let desktopIcon = "";
 			try {
 				const desktopEntry = await readFile(application.path, "utf8");
-				desktopIcon = desktopEntry.match(/^Icon=(.*)$/m)?.[1]?.trim() || "";
+				const mainGroup = desktopEntry.split(/^\s*\[/m).find((group) =>
+					group.startsWith("Desktop Entry]"),
+				);
+				desktopIcon = mainGroup?.match(/^[ \t]*Icon[ \t]*=(.*)$/m)?.[1]?.trim() || "";
 			} catch {
 				// Some applications do not expose a readable desktop entry.
 			}
-			if (!iconName) iconName = desktopIcon;
 
 			const packagedIcons = iconMap as Record<string, string>;
 			const packagedIcon =
-				packagedIcons[iconName.toLowerCase()] ||
+				packagedIcons[(application.icon || "").toLowerCase()] ||
 				packagedIcons[desktopIcon.toLowerCase()];
+			let iconSource: ImageLike = { fileIcon: application.path };
+			const suppliedIcon = packagedIcon || application.icon;
+			if (suppliedIcon) {
+				iconSource = suppliedIcon;
+			} else if (desktopIcon.startsWith("/")) {
+				iconSource = { source: pathToFileURL(desktopIcon), fallback: Icon.AppWindow };
+			} else if (desktopIcon && !/[:/]/.test(desktopIcon)) {
+				iconSource = { source: desktopIcon, fallback: Icon.AppWindow };
+			}
 
 			return {
 				...application,
 				section: sectionFor(application.name),
-				iconSource:
-					packagedIcon || application.icon || { fileIcon: application.path },
+				iconSource,
 			};
 		}),
 	);
