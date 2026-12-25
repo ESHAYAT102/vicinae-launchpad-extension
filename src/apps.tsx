@@ -68,7 +68,8 @@ async function loadApplications(): Promise<AppEntry[]> {
 				iconSource = withFallback(application.icon);
 			} else if (isIconPath) {
 				iconSource = {
-					source: pathToFileURL(desktopIcon),
+					// Vicinae drops URL objects nested in an image, so pass a string.
+					source: pathToFileURL(desktopIcon).href,
 					fallback: Icon.AppWindow,
 				};
 			} else if (themeName) {
